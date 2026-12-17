@@ -14,4 +14,4 @@ no data outside Atlassian.
 **Confluence:** it creates a page only when a user asks the agent to draft
 release notes.
 
-**Contact:** your-email@example.com
+**Contact: mishra.shubh031@gmail.com
