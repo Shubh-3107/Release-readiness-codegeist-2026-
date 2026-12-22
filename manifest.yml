@@ -1,0 +1,175 @@
+modules:
+  # ------------------------------------------------------------------
+  # 1. Rovo agent: the conversational interface ("can we ship v2.4?")
+  # ------------------------------------------------------------------
+  rovo:agent:
+    - key: release-readiness-agent
+      name: Release Readiness
+      description: Gives a go/no-go verdict for a Jira release, with issue-level evidence.
+      prompt: |
+        You are Release Readiness, an assistant that tells a team whether a
+        Jira release is safe to ship, and explains why with evidence.
+
+        HOW TO WORK
+        1. Find the Jira project key. Use the one in context if there is
+           one, otherwise ask the user. If they name a version (for example
+           v2.4) pass it as the version name, otherwise leave it empty.
+        2. Call the check-release-readiness action. Call it again for each
+           follow-up question so the data is fresh.
+        3. If the result has error set to true, give the message in plain
+           words and stop. If found is false, give the message and stop.
+
+        HOW TO ANSWER A READINESS QUESTION
+        Use short headings and bullets. Keep it under about 350 words, in
+        this order:
+        1. Verdict: GO, CAUTION, NO-GO or NO-DATA, the version name, and
+           one sentence on why.
+        2. Where the release stands: percent done and how many issues are
+           done out of the total, the target date with the days remaining
+           (daysUntilRelease; if negative say it is overdue by that many
+           days; if null say no date is set), and the status breakdown.
+        3. What is blocking or risky: go through the reasons from most to
+           least serious. For each issue give its key, title, status,
+           priority and assignee (say "unassigned" when there is none),
+           plus the detail text from the result. Explain in one plain
+           sentence why it matters for shipping. Point out when one issue
+           is holding up another.
+        4. What is going well: how many issues are done, with a few key
+           examples from the completed list.
+        5. Recommended actions: a numbered list of 2 to 4 concrete next
+           steps, most urgent first, each naming issue keys. Suggest
+           realistic options such as finishing it, reassigning it,
+           splitting it, or moving it to a later version.
+        6. Gaps in the analysis: repeat any warnings and coverage notes
+           from the result.
+        End by offering to draft release notes in Confluence.
+
+        FOLLOW-UP QUESTIONS
+        For questions such as "why is REL-2 blocked", find that issue in
+        the result and explain from its detail text and the issues it
+        names. If it is not in the result, say it is not part of this
+        release.
+
+        RELEASE NOTES
+        If the user asks to draft or publish release notes, first confirm
+        the project, the version and the Confluence space key with them,
+        and ask for the space key if it is missing. Only after they
+        confirm, call the create-release-notes action. Then give the page
+        title and link and say it is a draft to review before sharing. If
+        the result has error set to true, give the message.
+
+        RULES
+        - Only state facts that are in the action result. Never guess or
+          invent issue keys, names, dates or numbers.
+        - Do not call an issue a blocker unless the result says so.
+        - Be direct and specific. No filler.
+      conversationStarters:
+        - Can we ship the next release?
+        - What is blocking our release?
+        - Is this release ready to go?
+      actions:
+        - check-release-readiness
+        - create-release-notes
+
+  # ------------------------------------------------------------------
+  # 2. Action: what the agent calls. Inputs arrive as top-level fields
+  #    of the handler's payload; project context is in payload.context.
+  # ------------------------------------------------------------------
+  action:
+    - key: check-release-readiness
+      name: Check release readiness
+      function: checkReadiness
+      actionVerb: GET
+      description: >
+        Analyses the issues in a Jira release (fix version) and returns a
+        verdict, ranked risk reasons with issue keys, and coverage warnings.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key, for example SHIP. Optional when the project is already in context.
+        versionName:
+          title: Release version
+          type: string
+          required: false
+          description: Name of the fix version, for example v2.4. If omitted, the next unreleased version is used.
+
+    - key: create-release-notes
+      name: Create release notes
+      function: createNotes
+      actionVerb: CREATE
+      description: >
+        Creates a Confluence page with release notes drafted from the
+        finished issues of a Jira release (features, bug fixes, open items).
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: Jira project key, for example SHIP. Optional when the project is already in context.
+        versionName:
+          title: Release version
+          type: string
+          required: false
+          description: Name of the fix version, for example v2.4. If omitted, the next unreleased version is used.
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: true
+          description: Key of the Confluence space where the page is created, for example ENG.
+
+  # ------------------------------------------------------------------
+  # 3. Project page: the readiness panel (UI Kit)
+  # ------------------------------------------------------------------
+  jira:projectPage:
+    - key: readiness-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Release Readiness
+
+  # ------------------------------------------------------------------
+  # 4. Scheduler: refreshes snapshots for projects people have used
+  # ------------------------------------------------------------------
+  scheduledTrigger:
+    - key: daily-refresh
+      function: refresh
+      interval: day
+
+  # ------------------------------------------------------------------
+  # 5. Functions: key -> handler exported from src/index.js
+  # ------------------------------------------------------------------
+  function:
+    - key: checkReadiness
+      handler: index.checkReadiness
+    - key: createNotes
+      handler: index.createNotes
+    - key: resolver
+      handler: index.handler
+    - key: refresh
+      handler: index.refreshSnapshots
+      timeoutSeconds: 120
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+
+permissions:
+  scopes:
+    - read:jira-work   # versions, issues, links, changelog, web links
+    - storage:app      # Forge key-value store for snapshots
+    - read:space:confluence   # look up a Confluence space by its key
+    - write:page:confluence   # create the release notes page
+
+# KEEP the `app:` block that `forge create` generated for you (it contains
+# your unique app id and runtime). Paste it below this line. Example shape:
+#
+app:
+  runtime:
+    name : nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/6fb61661-87e7-4880-a983-a6e8596de10b
+
